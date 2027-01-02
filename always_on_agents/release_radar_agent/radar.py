@@ -254,15 +254,15 @@ def parse_manifest(path: str | Path) -> list[Dependency]:
     raise ValueError("Release Radar supports requirements*.txt and package.json manifests.")
 
 
-def _version_tuple(version: str | None) -> tuple[int, int, int] | None:
+def _version_tuple(version: str | None) -> tuple[int, int, int, int] | None:
     if not version:
         return None
     extracted = _extract_version(version)
     if not extracted:
         return None
-    parts = [int(part) for part in extracted.split(".")[:3]]
-    parts.extend([0] * (3 - len(parts)))
-    return parts[0], parts[1], parts[2]
+    parts = [int(part) for part in extracted.split(".")]
+    parts.extend([0] * (4 - len(parts)))
+    return parts[0], parts[1], parts[2], parts[3]
 
 
 def version_delta(current: str | None, released: str | None) -> str:
@@ -394,6 +394,24 @@ def fetch_github_releases(
     return [release for release in payload if isinstance(release, dict)]
 
 
+def _release_version(tag: str, *, is_npm: bool) -> str | None:
+    match = VERSION_PATTERN.search(tag)
+    if not match:
+        return None
+    version = match[1]
+    if version.count(".") == 3:
+        # npm release tags must be SemVer, but source refs are not release tags.
+        # GitHub's prerelease flag is not always set for Python pre/dev builds.
+        suffix = tag[match.end(1):]
+        if is_npm or re.match(
+            r"[-_.]?(?:a|b|c|alpha|beta|rc|pre|preview|dev)(?=[-_.\d+]|$)",
+            suffix,
+            re.IGNORECASE,
+        ):
+            return None
+    return version
+
+
 def build_release_candidates(
     dependencies: list[Dependency],
     release_data_by_repo: dict[str, list[dict[str, Any]]],
@@ -414,7 +432,9 @@ def build_release_candidates(
             tag_package = _tag_package(tag_name)
             if tag_package and tag_package != package_name:
                 continue
-            release_version = _extract_version(tag_name)
+            release_version = _release_version(
+                tag_name, is_npm=Path(dependency.manifest).name == "package.json"
+            )
             if not release_version:
                 continue
             delta = version_delta(dependency.current_version, release_version)
